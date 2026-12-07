@@ -17,11 +17,14 @@ from dosia.dispenser_iot.adapters.secondary.prescription_acl import (
     PrescriptionDoseConfirmationAdapter, PrescriptionReadAdapter)
 from dosia.dispenser_iot.application.use_cases.dispenser import (
     GetDispenserStatus, IngestDeviceEvent, PublishScheduleToDevice, RegisterDispenser)
+from dosia.dispenser_iot.domain.model import BatteryLow
 from dosia.identity_access.adapters.secondary.in_memory_repositories import (
     InMemoryCareCircleRepository, InMemoryPatientRepository)
 from dosia.identity_access.application.use_cases.identity import (
     ChangePatientTimeZone, LinkCaregiver, RegisterPatient, RevokeCaregiver)
 from dosia.identity_access.domain.model import PatientTimeZoneChanged
+from dosia.prescription.adapters.secondary.postgres_repositories import (
+    PostgresDatabase, PostgresDoseOccurrenceRepository, PostgresTreatmentPlanRepository)
 from dosia.prescription.adapters.secondary.sqlite_repositories import (
     SqliteDatabase, SqliteDoseOccurrenceRepository, SqliteTreatmentPlanRepository)
 from dosia.prescription.application.use_cases.confirm_dose import ConfirmDose
@@ -30,8 +33,8 @@ from dosia.prescription.application.use_cases.queries import GetCurrentDose, Get
 from dosia.prescription.application.use_cases.treatment_plan import (
     MarkMissedDoses, ReanchorSchedules, RollOccurrenceHorizon, SaveTreatmentPlan)
 from dosia.prescription.domain.events import DoseConfirmed, DoseMissed, TreatmentPlanChanged
-from dosia.dispenser_iot.domain.model import BatteryLow
 from dosia.shared_kernel.clock import ClockPort, SystemClock
+from dosia.shared_kernel.types import iso
 
 log = logging.getLogger("dosia.bootstrap")
 
@@ -43,10 +46,18 @@ class Container:
         self.clock = clock or SystemClock()
         self.bus = InMemoryEventBus()
 
-        # --- secondary adapters
-        db = SqliteDatabase(s.db_path)
-        self.occurrences = SqliteDoseOccurrenceRepository(db)
-        self.plans = SqliteTreatmentPlanRepository(db)
+        # --- secondary adapters (Supabase/Postgres si hay DOSIA_DATABASE_URL, sino SQLite)
+        if s.database_url:
+            pg_db = PostgresDatabase(s.database_url)
+            self.occurrences = PostgresDoseOccurrenceRepository(pg_db)
+            self.plans = PostgresTreatmentPlanRepository(pg_db)
+            log.info("Persistencia de prescripciones y tomas conectada a PostgreSQL/Supabase")
+        else:
+            db = SqliteDatabase(s.db_path)
+            self.occurrences = SqliteDoseOccurrenceRepository(db)
+            self.plans = SqliteTreatmentPlanRepository(db)
+            log.info("Persistencia de prescripciones y tomas usando SQLite local (%s)", s.db_path)
+
         self.patients = InMemoryPatientRepository()
         self.circles = InMemoryCareCircleRepository()
         self.dispensers = InMemoryDispenserRepository()
@@ -107,10 +118,24 @@ class Container:
             return GeminiDraftAdapter()
         return DeterministicDraftAdapter()
 
+    def _on_plan_changed(self, e: TreatmentPlanChanged) -> None:
+        plan = self.plans.get(e.patient_id)
+        active_ids = {p.id for p in plan.prescriptions if p.active} if plan else set()
+        # Si el repositorio soporta cancelar ocurrencias de prescripciones eliminadas/inactivas:
+        if hasattr(self.occurrences, "cancel_by_prescription") and plan:
+            now_iso = iso(self.clock.now())
+            # Revisa todas las ocurrencias recientes para cancelar las que ya no estén activas
+            start_dt = self.clock.now().replace(hour=0, minute=0, second=0, microsecond=0)
+            end_dt = start_dt.replace(hour=23, minute=59, second=59)
+            for occ in self.occurrences.list_between(e.patient_id, start_dt, end_dt):
+                if occ.prescription_id not in active_ids and occ.status.value != "CANCELLED":
+                    self.occurrences.cancel_by_prescription(e.patient_id, occ.prescription_id, now_iso)
+        self.publish_schedule.execute(e.patient_id)
+
     def _wire_events(self) -> None:
         bus = self.bus
         bus.subscribe(PatientTimeZoneChanged, lambda e: self.reanchor_schedules.execute(e.patient_id, e.time_zone))
-        bus.subscribe(TreatmentPlanChanged, lambda e: self.publish_schedule.execute(e.patient_id))
+        bus.subscribe(TreatmentPlanChanged, self._on_plan_changed)
 
         def on_confirmed(e: DoseConfirmed) -> None:
             if e.source != "CAREGIVER":

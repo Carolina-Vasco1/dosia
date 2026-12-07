@@ -18,12 +18,16 @@ export class ConfirmDose {
     if (!occ) throw new Error("Toma no encontrada");
     const now = this.clock.now();
     const { occurrence, changed } = confirmLocally(occ, now, now);
-    if (!changed) return occurrence; // doble toque: no genera otro evento
+    if (!changed) return occurrence;
     await this.store.recordConfirmation(occurrence, {
-      confirmationId: this.newId(), occurrenceId, takenAt: now.toISOString(),
-      source: "APP", state: "PENDING", attempts: 0,
+      confirmationId: this.newId(),
+      occurrenceId,
+      takenAt: now.toISOString(),
+      source: "APP",
+      state: "PENDING",
+      attempts: 0,
     });
-    this.sync.kick(); // intenta enviar ya; si no hay red, queda en la outbox
+    this.sync.kick();
     return occurrence;
   }
 }
@@ -34,7 +38,8 @@ export class GetCurrentDose {
     const now = this.clock.now();
     const from = new Date(now.getTime() - 3 * 3600_000).toISOString();
     const to = new Date(now.getTime() + 3600_000).toISOString();
-    return (await this.store.listBetween(from, to)).find((o) => isCurrent(o, now)) ?? null;
+    return (await this.store.listBetween(from, to))
+      .find((o) => o.status !== "CANCELLED" && isCurrent(o, now)) ?? null;
   }
 }
 
@@ -48,12 +53,15 @@ export class GetNextDose {
   }
 }
 
-/** Todas las tomas de HOY (hora local del dispositivo), para que la persona vea qué le toca y qué ya tomó. */
+/** Todas las tomas de HOY (hora local del dispositivo), excluyendo canceladas/eliminadas. */
 export class GetTodayDoses {
   constructor(private store: DoseStore, private clock: Clock) {}
   async execute(): Promise<DoseOccurrence[]> {
-    const start = new Date(this.clock.now()); start.setHours(0, 0, 0, 0);
-    const end = new Date(start); end.setDate(end.getDate() + 1);
-    return (await this.store.listBetween(start.toISOString(), end.toISOString())).filter((o) => o.status !== "CANCELLED");
+    const start = new Date(this.clock.now());
+    start.setHours(0, 0, 0, 0);
+    const end = new Date(start);
+    end.setDate(end.getDate() + 1);
+    return (await this.store.listBetween(start.toISOString(), end.toISOString()))
+      .filter((o) => o.status !== "CANCELLED");
   }
 }
