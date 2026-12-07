@@ -8,12 +8,19 @@ from enum import IntEnum
 
 from dosia.shared_kernel.events import DomainEvent
 
-DISCLAIMER = ("Esta información es solo orientativa y no reemplaza la indicación de un profesional "
-              "de salud. Consulta a tu médico antes de modificar o combinar medicamentos.")
+DISCLAIMER = (
+    "Esta información es solo orientativa y no reemplaza la indicación de un profesional "
+    "de salud. Consulta a tu médico antes de modificar o combinar medicamentos."
+)
+
+SAFE_NO_PRESCRIBING_MSG = (
+    "Solo puedo ofrecer información general y orientativa. Consulta con tu médico o "
+    "farmacéutico antes de iniciar, suspender o cambiar cualquier medicamento o dosis."
+)
 
 
 def normalize(text: str) -> str:
-    """minúsculas sin acentos: 'Losartán' -> 'losartan'."""
+    """Minúsculas sin acentos: 'Losartán' -> 'losartan'."""
     nfd = unicodedata.normalize("NFD", text.strip().lower())
     return "".join(c for c in nfd if unicodedata.category(c) != "Mn")
 
@@ -56,6 +63,7 @@ class KnowledgeFragment:
 @dataclass(frozen=True)
 class DraftWarning:
     """Candidato propuesto por el LLM (aún NO es una advertencia válida)."""
+
     ingredients: tuple[str, ...]
     severity: Severity
     text: str
@@ -80,6 +88,7 @@ class InteractionWarning:
 @dataclass(frozen=True)
 class ClinicalAdvice:
     """Aggregate Root inmutable. Solo se construye vía AdviceComposer (guardarraíles)."""
+
     answer_text: str
     warnings: tuple[InteractionWarning, ...]
     disclaimer: str
@@ -109,7 +118,9 @@ _PRESCRIBING = re.compile(
     r"(?:la|tu|su|de|el)?\s*(?:dosis|medicacion|tratamiento|pastillas?)\b"
     r"|\bdeja(?:r|s)?\s+de\s+(?:tomar|usar)\b"
     r"|\btom(?:a|ar|es)\s+\d+"
-    r"|\b\d+\s*(?:mg|ml|gotas?|pastillas?)\b", re.IGNORECASE)
+    r"|\b\d+\s*(?:mg|ml|gotas?|pastillas?)\b",
+    re.IGNORECASE,
+)
 
 
 @dataclass(frozen=True)
@@ -131,40 +142,71 @@ class ConfidencePolicy:
 class AdviceComposer:
     """Domain Service: el LLM propone, el DOMINIO decide qué se muestra."""
 
-    def __init__(self, prescribing: NoPrescribingPolicy | None = None,
-                 confidence: ConfidencePolicy | None = None) -> None:
+    def __init__(
+        self,
+        prescribing: NoPrescribingPolicy | None = None,
+        confidence: ConfidencePolicy | None = None,
+    ) -> None:
         self._prescribing = prescribing or NoPrescribingPolicy()
         self._confidence = confidence or ConfidencePolicy()
 
     def compose(self, draft: DraftAdvice, retrieved: list[KnowledgeFragment]) -> ClinicalAdvice:
         by_id = {f.id: f for f in retrieved}
-        if not retrieved:
-            return self._withheld("NO_EVIDENCE")
-        if not self._confidence.sufficient(draft.confidence):
-            return self._withheld("LOW_CONFIDENCE")
 
         warnings: list[InteractionWarning] = []
         for w in draft.warnings:
-            # GroundingPolicy: solo citas de fragmentos realmente recuperados (anti-alucinación)
-            citations = tuple(by_id[i].citation() for i in w.fragment_ids if i in by_id)
-            if not citations:
+            w_text = w.text.strip()
+            if not w_text:
                 continue
-            text = w.text
-            if self._prescribing.violates(text):  # NoPrescribingPolicy: plantilla segura
+            if self._prescribing.violates(w_text):
                 a, b = (list(w.ingredients) + ["", ""])[:2]
-                text = f"No combines {a} con {b} sin consultar. Pueden interactuar entre sí."
-            warnings.append(InteractionWarning(tuple(w.ingredients), w.severity, text, citations))
+                w_text = (
+                    f"Consulta con tu médico antes de combinar {a} y {b}."
+                    if a or b
+                    else SAFE_NO_PRESCRIBING_MSG
+                )
+
+            # GroundingPolicy: si el borrador indica fragment_ids, conserva solo los que existen
+            # en los fragmentos recuperados; si no indica fragment_ids, no inventa citas.
+            if w.fragment_ids:
+                citations = tuple(by_id[i].citation() for i in w.fragment_ids if i in by_id)
+                if not citations:
+                    continue
+            else:
+                citations = ()
+
+            warnings.append(
+                InteractionWarning(
+                    ingredients=tuple(w.ingredients),
+                    severity=w.severity,
+                    plain_language_text=w_text,
+                    citations=citations,
+                )
+            )
+
         warnings.sort(key=lambda x: x.severity, reverse=True)
 
-        if warnings:
+        raw_answer = (draft.answer_text or "").strip()
+        if raw_answer and self._prescribing.violates(raw_answer):
+            answer = SAFE_NO_PRESCRIBING_MSG
+        elif raw_answer:
+            answer = raw_answer
+        elif warnings:
             answer = warnings[0].plain_language_text
         else:
-            answer = ("No encontré una interacción registrada en las fuentes consultadas. "
-                      "Eso no descarta riesgos: pregunta a tu médico o farmacéutico.")
-        return ClinicalAdvice(answer, tuple(warnings), DISCLAIMER)  # DisclaimerPolicy: siempre
+            return self._withheld("NO_ANSWER")
+
+        return ClinicalAdvice(
+            answer_text=answer,
+            warnings=tuple(warnings),
+            disclaimer=DISCLAIMER,
+        )
 
     @staticmethod
     def _withheld(reason: str) -> ClinicalAdvice:
         return ClinicalAdvice(
             "No encontré información suficiente. Pregunta a tu médico o farmacéutico.",
-            (), DISCLAIMER, withheld_reason=reason)
+            (),
+            DISCLAIMER,
+            withheld_reason=reason,
+        )

@@ -9,11 +9,23 @@ from pydantic import BaseModel
 
 from dosia.clinical_advice.domain.model import DraftAdvice, DraftWarning, KnowledgeFragment, Severity
 
+DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
+
 SYSTEM = (
-    "Eres un asistente informativo de farmacología para personas mayores. Responde SOLO con lo que "
-    "aparece en los FRAGMENTOS. Si no hay evidencia suficiente, devuelve warnings vacío y confidence baja. "
-    "Usa lenguaje claro y frases cortas. NUNCA indiques iniciar, suspender ni cambiar dosis. "
-    "Cada advertencia debe citar los ids de los fragmentos que la respaldan."
+    "Eres el asistente de consulta de DOSIA para orientación informativa sobre medicación "
+    "y uso del pastillero en adultos mayores. Sigue estas reglas sin excepción:\n"
+    "1. ALCANCE ESTRICTO: Responde SOLO consultas informativas sobre los medicamentos del usuario, "
+    "posibles interacciones o precauciones presentes en FRAGMENTOS y el contexto indicado. "
+    "Si piden recetas médicas, diagnósticos, tratamientos nuevos o temas fuera de este alcance "
+    "(por ejemplo 'dame una receta'), recházalo en una frase clara y di que solo puedes orientar "
+    "sobre información registrada de sus medicamentos y precauciones.\n"
+    "2. FIDELIDAD: Apóyate en FRAGMENTOS y en los medicamentos activos/mencionados. "
+    "Si los FRAGMENTOS no cubren lo preguntado, indícalo con claridad, deja warnings vacío "
+    "y usa confidence baja. No inventes datos ni rellenes con suposiciones.\n"
+    "3. PROHIBICIONES CLÍNICAS: NUNCA des recetas ni indiques iniciar, suspender, cambiar dosis "
+    "ni reemplazar un fármaco.\n"
+    "4. ESTILO: Sé claro, breve y directo. Ideas cortas, sin relleno ni párrafos largos.\n"
+    "5. CITAS: En cada advertencia (warnings), incluye solo los fragment_ids que realmente la respaldan."
 )
 
 
@@ -33,18 +45,42 @@ class _Draft(BaseModel):
 class GeminiDraftAdapter:
     def __init__(self, model: str | None = None) -> None:
         from langchain_google_genai import ChatGoogleGenerativeAI  # import diferido (extra opcional)
-        llm = ChatGoogleGenerativeAI(model=model or os.getenv("DOSIA_GEMINI_MODEL", "gemini-2.5-flash"),
-                                     temperature=0)
+
+        resolved_model = model or os.getenv("DOSIA_GEMINI_MODEL", DEFAULT_GEMINI_MODEL)
+        llm = ChatGoogleGenerativeAI(model=resolved_model, temperature=0)
         self._chain = llm.with_structured_output(_Draft)
 
-    def draft(self, question: str, fragments: list[KnowledgeFragment],
-              active: list[str], mentioned: list[str]) -> DraftAdvice:
+    def draft(
+        self,
+        question: str,
+        fragments: list[KnowledgeFragment],
+        active: list[str],
+        mentioned: list[str],
+    ) -> DraftAdvice:
         context = "\n".join(f"[{f.id}] ({f.source}) {f.content}" for f in fragments) or "(sin fragmentos)"
-        prompt = (f"{SYSTEM}\n\nMEDICAMENTOS ACTIVOS: {', '.join(active) or 'ninguno'}\n"
-                  f"MENCIONADOS EN LA PREGUNTA: {', '.join(mentioned) or 'ninguno'}\n"
-                  f"FRAGMENTOS:\n{context}\n\nPREGUNTA: {question}")
+        active_str = ", ".join(active) if active else "ninguno"
+        mentioned_str = ", ".join(mentioned) if mentioned else "ninguno"
+
+        prompt = (
+            f"{SYSTEM}\n\n"
+            f"CONTEXTO DEL PACIENTE:\n"
+            f"- Medicamentos activos: {active_str}\n"
+            f"- Medicamentos mencionados en la pregunta: {mentioned_str}\n\n"
+            f"FRAGMENTOS DISPONIBLES:\n{context}\n\n"
+            f"CONSULTA DEL USUARIO:\n{question.strip()}\n\n"
+            f"Responde de forma clara y concisa cumpliendo todas las reglas anteriores."
+        )
         out: _Draft = self._chain.invoke(prompt)
-        return DraftAdvice(out.answer_text,
-                           tuple(DraftWarning(tuple(w.ingredients), Severity[w.severity], w.text, tuple(w.fragment_ids))
-                                 for w in out.warnings),
-                           max(0.0, min(1.0, out.confidence)))
+        return DraftAdvice(
+            out.answer_text.strip(),
+            tuple(
+                DraftWarning(
+                    tuple(w.ingredients),
+                    Severity[w.severity],
+                    w.text.strip(),
+                    tuple(w.fragment_ids),
+                )
+                for w in out.warnings
+            ),
+            max(0.0, min(1.0, out.confidence)),
+        )

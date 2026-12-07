@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 from dosia.clinical_advice.application.ports import (
@@ -12,9 +13,29 @@ from dosia.shared_kernel.events import EventPublisher
 
 
 def extract_ingredients(text: str, vocabulary: dict[str, str]) -> list[str]:
-    tokens = set(normalize(text).replace("?", " ").replace(",", " ").replace(".", " ").split())
-    found = {canon for alias, canon in vocabulary.items() if alias in tokens}
+    cleaned = re.sub(r"[¿?¡!.,:;()\[\]{}\"'/\\-]+", " ", normalize(text))
+    tokens = set(cleaned.split())
+    found = {canon for alias, canon in vocabulary.items() if normalize(alias) in tokens}
     return sorted(found)
+
+
+def extract_mentioned_terms(text: str, vocabulary: dict[str, str], active: list[str]) -> list[str]:
+    """Combina principios activos detectados en el vocabulario y nombres de fármacos en la pregunta."""
+    active_norm = {normalize(a) for a in active}
+    matched = [m for m in extract_ingredients(text, vocabulary) if normalize(m) not in active_norm]
+    if matched:
+        return matched
+
+    cleaned = re.sub(r"[¿?¡!.,:;()\[\]{}\"'/\\-]+", " ", normalize(text))
+    stop = {
+        "que", "es", "la", "el", "los", "las", "un", "una", "unos", "unas",
+        "de", "del", "para", "por", "con", "sin", "en", "y", "o", "u", "a",
+        "me", "mi", "mis", "tu", "tus", "su", "sus", "sirve", "funciona",
+        "toma", "tomar", "pastilla", "pastillas", "medicamento", "medicamentos",
+        "remedio", "puedo", "puede", "tiene", "tienen", "como", "cual", "cuales",
+    }
+    candidates = [tok for tok in cleaned.split() if len(tok) >= 4 and tok not in stop]
+    return list(dict.fromkeys(candidates))
 
 
 @dataclass(frozen=True)
@@ -34,15 +55,32 @@ class AdviceDTO:
 
     @classmethod
     def from_domain(cls, a: ClinicalAdvice) -> "AdviceDTO":
-        return cls(a.answer_text,
-                   [WarningDTO(list(w.ingredients), w.severity.name, w.plain_language_text,
-                               [f"{c.source} ({c.fragment_id})" for c in w.citations])
-                    for w in a.warnings], a.disclaimer, a.withheld)
+        return cls(
+            a.answer_text,
+            [
+                WarningDTO(
+                    list(w.ingredients),
+                    w.severity.name,
+                    w.plain_language_text,
+                    [f"{c.source} ({c.fragment_id})" for c in w.citations],
+                )
+                for w in a.warnings
+            ],
+            a.disclaimer,
+            a.withheld,
+        )
 
 
 class AskPharmacologicalQuestion:
-    def __init__(self, active: ActiveMedicationsPort, retriever: KnowledgeRetrieverPort, llm: LlmPort,
-                 publisher: EventPublisher, clock: ClockPort, composer: AdviceComposer | None = None) -> None:
+    def __init__(
+        self,
+        active: ActiveMedicationsPort,
+        retriever: KnowledgeRetrieverPort,
+        llm: LlmPort,
+        publisher: EventPublisher,
+        clock: ClockPort,
+        composer: AdviceComposer | None = None,
+    ) -> None:
         self._active, self._retriever, self._llm = active, retriever, llm
         self._pub, self._clock = publisher, clock
         self._composer = composer or AdviceComposer()
@@ -50,7 +88,7 @@ class AskPharmacologicalQuestion:
     def execute(self, patient_id: str, question: str) -> AdviceDTO:
         vocab = self._retriever.vocabulary()
         active = sorted({vocab.get(i.name, i.name) for i in self._active.active_ingredients(patient_id)})
-        mentioned = [m for m in extract_ingredients(question, vocab) if m not in active]
+        mentioned = extract_mentioned_terms(question, vocab, active)
         return self._run(patient_id, question, active, mentioned)
 
     def check_active_medications(self, patient_id: str) -> AdviceDTO:
@@ -61,15 +99,26 @@ class AskPharmacologicalQuestion:
 
     def _run(self, patient_id: str, question: str, active: list[str], mentioned: list[str]) -> AdviceDTO:
         ingredients = sorted(set(active) | set(mentioned))
-        fragments: list[KnowledgeFragment] = self._retriever.retrieve(question, ingredients) if ingredients else []
+        fragments: list[KnowledgeFragment] = self._retriever.retrieve(question, ingredients)
         draft = self._llm.draft(question, fragments, active, mentioned)
         advice = self._composer.compose(draft, fragments)
         now = self._clock.now()
         if advice.withheld:
-            self._pub.publish([AdviceWithheld(occurred_at=now, patient_id=patient_id, reason=advice.withheld_reason or "")])
-        self._pub.publish([InteractionWarningRaised(occurred_at=now, patient_id=patient_id,
-                                                    ingredients=w.ingredients, severity=w.severity.name)
-                           for w in advice.warnings if w.severity >= Severity.CAUTION])
+            self._pub.publish(
+                [AdviceWithheld(occurred_at=now, patient_id=patient_id, reason=advice.withheld_reason or "")]
+            )
+        self._pub.publish(
+            [
+                InteractionWarningRaised(
+                    occurred_at=now,
+                    patient_id=patient_id,
+                    ingredients=w.ingredients,
+                    severity=w.severity.name,
+                )
+                for w in advice.warnings
+                if w.severity >= Severity.CAUTION
+            ]
+        )
         return AdviceDTO.from_domain(advice)
 
 
