@@ -1,0 +1,22 @@
+[project]
+name = "dosia-backend"
+version = "0.1.0"
+description = "DOSIA - Dispensador de medicación resiliente (DDD + Arquitectura Hexagonal)"
+requires-python = ">=3.12"
+dependencies = ["fastapi>=0.110", "uvicorn[standard]>=0.29", "pydantic>=2.6"]
+
+[project.optional-dependencies]
+mqtt = ["paho-mqtt>=2.0"]
+ai = ["langchain-google-genai>=2.0", "psycopg[binary]>=3.1", "pgvector>=0.3"]
+dev = ["pytest>=8", "httpx>=0.27", "import-linter>=2.0", "paho-mqtt>=2.0"]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]

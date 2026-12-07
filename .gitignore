@@ -1,0 +1,16 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+*.egg-info/
+*.db
+.venv/
+.env
+.env.*
+!.env.example
+.twin_state.json
+
+.DS_Store
+Thumbs.db

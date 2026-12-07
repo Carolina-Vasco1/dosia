@@ -1,0 +1,20 @@
+{
+  "expo": {
+    "name": "Dosia",
+    "slug": "dosia",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "plugins": [
+      "expo-sqlite",
+      [
+        "expo-speech-recognition",
+        {
+          "microphonePermission": "Dosia usa el micrófono para que puedas preguntar por tus pastillas.",
+          "speechRecognitionPermission": "Dosia usa el reconocimiento de voz para entender tu pregunta."
+        }
+      ],
+      "expo-asset"
+    ]
+  }
+}

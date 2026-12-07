@@ -1,0 +1,105 @@
+[importlinter]
+root_package = dosia
+include_external_packages = True
+
+[importlinter:contract:prescription-layers]
+name = Prescription: adapters -> application -> domain
+type = layers
+layers =
+    dosia.prescription.adapters
+    dosia.prescription.application
+    dosia.prescription.domain
+
+[importlinter:contract:identity-layers]
+name = IdentityAccess: adapters -> application -> domain
+type = layers
+layers =
+    dosia.identity_access.adapters
+    dosia.identity_access.application
+    dosia.identity_access.domain
+
+[importlinter:contract:dispenser-layers]
+name = DispenserIoT: adapters -> application -> domain
+type = layers
+layers =
+    dosia.dispenser_iot.adapters
+    dosia.dispenser_iot.application
+    dosia.dispenser_iot.domain
+
+[importlinter:contract:advice-layers]
+name = ClinicalAdvice: adapters -> application -> domain
+type = layers
+layers =
+    dosia.clinical_advice.adapters
+    dosia.clinical_advice.application
+    dosia.clinical_advice.domain
+
+[importlinter:contract:pure-core]
+name = Domain y Application sin frameworks ni infraestructura
+type = forbidden
+source_modules =
+    dosia.identity_access.domain
+    dosia.identity_access.application
+    dosia.prescription.domain
+    dosia.prescription.application
+    dosia.dispenser_iot.domain
+    dosia.dispenser_iot.application
+    dosia.clinical_advice.domain
+    dosia.clinical_advice.application
+    dosia.shared_kernel
+forbidden_modules =
+    fastapi
+    pydantic
+    sqlite3
+    paho
+    langchain_google_genai
+    psycopg
+
+[importlinter:contract:isolated-identity_access]
+name = Núcleo de identity_access no importa otros contextos ni bootstrap
+type = forbidden
+source_modules =
+    dosia.identity_access.domain
+    dosia.identity_access.application
+forbidden_modules =
+    dosia.prescription
+    dosia.dispenser_iot
+    dosia.clinical_advice
+    dosia.bootstrap
+
+[importlinter:contract:isolated-prescription]
+name = Núcleo de prescription no importa otros contextos ni bootstrap
+type = forbidden
+source_modules =
+    dosia.prescription.domain
+    dosia.prescription.application
+forbidden_modules =
+    dosia.identity_access
+    dosia.dispenser_iot
+    dosia.clinical_advice
+    dosia.bootstrap
+
+[importlinter:contract:isolated-dispenser_iot]
+name = Núcleo de dispenser_iot no importa otros contextos ni bootstrap
+type = forbidden
+source_modules =
+    dosia.dispenser_iot.domain
+    dosia.dispenser_iot.application
+forbidden_modules =
+    dosia.identity_access
+    dosia.prescription
+    dosia.clinical_advice
+    dosia.bootstrap
+
+[importlinter:contract:isolated-clinical_advice]
+name = Núcleo de clinical_advice no importa otros contextos ni bootstrap
+type = forbidden
+source_modules =
+    dosia.clinical_advice.domain
+    dosia.clinical_advice.application
+forbidden_modules =
+    dosia.identity_access
+    dosia.prescription
+    dosia.dispenser_iot
+    dosia.bootstrap
+
