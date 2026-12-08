@@ -21,6 +21,11 @@ export class SyncScheduler implements SyncTrigger {
   stop() { this.unsubscribe?.(); if (this.timer) clearTimeout(this.timer); }
   onSynced(cb: () => void) { this.listeners.add(cb); return () => { this.listeners.delete(cb); }; }
   kick() { this.failures = 0; this.schedule(0); }
+  async syncNow(): Promise<boolean> {
+    if (this.timer) clearTimeout(this.timer);
+    await this.tick();
+    return this.lastError === null;
+  }
 
   private schedule(delay: number) {
     if (this.timer) clearTimeout(this.timer);

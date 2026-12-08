@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
 import {
   ActivityIndicator,
+  KeyboardAvoidingView,
   Pressable,
+  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -81,69 +83,82 @@ export function AskScreen() {
 
   return (
     <Screen>
-      <ScrollView contentContainerStyle={s.content} keyboardShouldPersistTaps="handled">
-        <Text style={s.title} accessibilityRole="header">
-          Preguntar
-        </Text>
-
-        {queryAdvice ? (
-          <WarningCard advice={queryAdvice} note={note} />
-        ) : (
-          backgroundWarnings && <WarningCard advice={backgroundWarnings} onlyWarnings />
-        )}
-
-        {message && <Text style={s.message}>{message}</Text>}
-
-        <View style={s.micArea}>
-          <Pressable
-            onPress={onMic}
-            disabled={listening || thinking}
-            accessibilityRole="button"
-            accessibilityLabel="Tocar y preguntar sobre tus pastillas"
-            style={[
-              s.mic,
-              thinking && { opacity: 0.5 },
-              listening && { backgroundColor: colors.alert },
-            ]}
-          >
-            {thinking ? (
-              <ActivityIndicator color="#fff" size="large" />
-            ) : (
-              <Ionicons name="mic" size={64} color="#fff" />
-            )}
-          </Pressable>
-          <Text style={s.label}>
-            {listening ? "Te escucho…" : "Toca y pregunta\nsobre tus pastillas"}
+      <KeyboardAvoidingView
+        style={s.keyboardArea}
+        behavior={Platform.OS === "ios" ? "padding" : "height"}
+      >
+        <ScrollView
+          contentContainerStyle={s.content}
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
+        >
+          <Text style={s.title} accessibilityRole="header">
+            Preguntar
           </Text>
-        </View>
 
-        <Text style={s.or}>O escribe tu pregunta</Text>
-        <View style={s.inputRow}>
-          <TextInput
-            style={s.input}
-            value={text}
-            onChangeText={setText}
-            placeholder="¿Qué es o para qué sirve una pastilla?"
-            returnKeyType="send"
-            onSubmitEditing={() => void ask(text)}
-          />
-          <Pressable
-            onPress={() => void ask(text)}
-            disabled={thinking}
-            accessibilityRole="button"
-            accessibilityLabel="Enviar pregunta"
-            style={s.send}
-          >
-            <Ionicons name="send" size={26} color="#fff" />
-          </Pressable>
-        </View>
-      </ScrollView>
+          <View style={s.micArea}>
+            <Pressable
+              onPress={onMic}
+              disabled={listening || thinking}
+              accessibilityRole="button"
+              accessibilityLabel="Tocar y preguntar sobre tus pastillas"
+              style={[
+                s.mic,
+                thinking && { opacity: 0.5 },
+                listening && { backgroundColor: colors.alert },
+              ]}
+            >
+              {thinking ? (
+                <ActivityIndicator color="#fff" size="large" />
+              ) : (
+                <Ionicons name="mic" size={64} color="#fff" />
+              )}
+            </Pressable>
+            <Text style={s.label}>
+              {listening ? "Te escucho…" : "Toca y pregunta\nsobre tus pastillas"}
+            </Text>
+          </View>
+
+          <Text style={s.or}>O escribe tu pregunta</Text>
+          <View style={s.inputRow}>
+            <TextInput
+              style={s.input}
+              value={text}
+              onChangeText={setText}
+              placeholder="¿Qué es o para qué sirve una pastilla?"
+              returnKeyType="send"
+              blurOnSubmit
+              multiline
+              maxLength={500}
+              textAlignVertical="top"
+              onSubmitEditing={() => void ask(text)}
+            />
+            <Pressable
+              onPress={() => void ask(text)}
+              disabled={thinking}
+              accessibilityRole="button"
+              accessibilityLabel="Enviar pregunta"
+              style={s.send}
+            >
+              <Ionicons name="send" size={26} color="#fff" />
+            </Pressable>
+          </View>
+
+          {message && <Text style={s.message}>{message}</Text>}
+          {queryAdvice ? (
+            <WarningCard advice={queryAdvice} note={note} />
+          ) : (
+            backgroundWarnings && <WarningCard advice={backgroundWarnings} onlyWarnings />
+          )}
+        </ScrollView>
+      </KeyboardAvoidingView>
     </Screen>
   );
 }
 
 const s = StyleSheet.create({
-  content: { padding: 20, gap: 18, paddingBottom: 40 },
+  keyboardArea: { flex: 1 },
+  content: { padding: 20, gap: 18, paddingBottom: 40, flexGrow: 1 },
   title: { fontFamily: fonts.title, fontSize: sizes.h1, color: colors.text },
   message: {
     fontFamily: fonts.body,
@@ -167,6 +182,7 @@ const s = StyleSheet.create({
   inputRow: { flexDirection: "row", gap: 10 },
   input: {
     flex: 1,
+    minHeight: 58,
     backgroundColor: colors.white,
     borderRadius: 14,
     borderWidth: 2,

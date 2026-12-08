@@ -1,6 +1,7 @@
 import type { Clock } from "../../../shared/clock";
 import { confirmLocally, isCurrent, type DoseOccurrence } from "../domain/doseOccurrence";
 import type { DoseStore } from "../ports";
+import { filterUpcomingDoses } from "./upcomingDoses";
 
 export interface SyncTrigger { kick(): void }
 
@@ -50,6 +51,16 @@ export class GetNextDose {
     const to = new Date(now.getTime() + 48 * 3600_000).toISOString();
     return (await this.store.listBetween(now.toISOString(), to))
       .find((o) => o.status === "SCHEDULED" && Date.parse(o.scheduledAt) > now.getTime()) ?? null;
+  }
+}
+
+/** Tomas programadas en las próximas 72 horas, igual que el horizonte del backend. */
+export class GetUpcomingDoses {
+  constructor(private store: DoseStore, private clock: Clock) {}
+  async execute(): Promise<DoseOccurrence[]> {
+    const now = this.clock.now();
+    const to = new Date(now.getTime() + 72 * 3600_000).toISOString();
+    return filterUpcomingDoses(await this.store.listBetween(now.toISOString(), to), now);
   }
 }
 
