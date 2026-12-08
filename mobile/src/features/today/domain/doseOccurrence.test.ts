@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { confirmLocally, FutureTakenAtError, type DoseOccurrence } from "./doseOccurrence.ts";
+import { confirmLocally, FutureTakenAtError, isCurrent, type DoseOccurrence } from "./doseOccurrence.ts";
 
 const occ: DoseOccurrence = {
   id: "a", patientId: "rosa", medicationName: "Losartán", doseLabel: "1 pastilla",
@@ -24,4 +24,10 @@ test("rechaza taken_at en el futuro", () => {
 test("la tardía se acepta y se marca LATE", () => {
   const now = new Date("2026-12-02T22:00:00.000Z");
   assert.equal(confirmLocally(occ, now, now).occurrence.timeliness, "LATE");
+});
+
+test("la toma actual no se activa antes del horario programado", () => {
+  assert.equal(isCurrent(occ, new Date("2026-12-02T18:59:59.999Z")), false);
+  assert.equal(isCurrent(occ, new Date("2026-12-02T19:00:00.000Z")), true);
+  assert.equal(isCurrent({ ...occ, status: "TAKEN" }, new Date("2026-12-02T19:00:00.000Z")), false);
 });

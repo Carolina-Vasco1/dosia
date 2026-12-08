@@ -49,4 +49,6 @@ export function classify(occ: DoseOccurrence, takenAt: Date): "EARLY" | "ON_TIME
 }
 
 export const isCurrent = (o: DoseOccurrence, now: Date) =>
-  o.status === "SCHEDULED" && Date.parse(o.opensAt) <= now.getTime() && now.getTime() <= Date.parse(o.closesAt);
+  o.status === "SCHEDULED"
+  && Date.parse(o.scheduledAt) <= now.getTime()
+  && now.getTime() <= Date.parse(o.closesAt);
