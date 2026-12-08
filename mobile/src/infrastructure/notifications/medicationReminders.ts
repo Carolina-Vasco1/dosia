@@ -2,7 +2,7 @@ import { Platform } from "react-native";
 import * as Notifications from "expo-notifications";
 import type { PrescriptionItem } from "../../features/pillbox/application/prescriptions";
 
-const CHANNEL_ID = "medication-reminders";
+const CHANNEL_ID = "medication-reminders-v2";
 const isReminder = (notification: Notifications.NotificationRequest) =>
   notification.content.data?.dosiaMedicationReminder === true;
 const localDateString = (date: Date) =>
