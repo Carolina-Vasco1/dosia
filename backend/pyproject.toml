@@ -3,7 +3,7 @@ name = "dosia-backend"
 version = "0.1.0"
 description = "DOSIA - Dispensador de medicación resiliente (DDD + Arquitectura Hexagonal)"
 requires-python = ">=3.12"
-dependencies = ["fastapi>=0.110", "uvicorn[standard]>=0.29", "pydantic>=2.6"]
+dependencies = ["fastapi>=0.110", "uvicorn[standard]>=0.29", "pydantic>=2.6", "python-dotenv>=1.0"]
 
 [project.optional-dependencies]
 mqtt = ["paho-mqtt>=2.0"]

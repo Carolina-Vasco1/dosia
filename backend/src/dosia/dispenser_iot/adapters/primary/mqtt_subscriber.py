@@ -18,7 +18,7 @@ from dosia.shared_kernel.types import parse_instant
 
 log = logging.getLogger("dosia.mqtt")
 EVENT_TOPIC_FILTER = "dosia/v1/+/events/+"
-VALID_TYPES = {"dose_taken", "heartbeat", "connectivity"}
+VALID_TYPES = {"dose_dispensed", "dose_taken", "jam_detected", "heartbeat", "connectivity"}
 
 
 class InvalidDeviceMessage(ValueError):

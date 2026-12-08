@@ -70,3 +70,38 @@ def test_poison_message_is_dropped(seeded):
     sub = MqttEventSubscriber(seeded.ingest_device_event, None)
     assert sub.handle_message("dosia/v1/disp-1/events/heartbeat", b"{no es json") is False
     assert sub.handle_message("otro/topic", b"{}") is False
+
+
+def test_dispenser_jam_updates_status_and_notifies_caregiver(seeded, clock):
+    from dosia.dispenser_iot.adapters.primary.mqtt_subscriber import MqttEventSubscriber
+
+    subscriber = seeded.mqtt_subscriber or MqttEventSubscriber(seeded.ingest_device_event, None)
+    jam = json.dumps({
+        "event_id": "jam-1",
+        "seq": 1,
+        "type": "jam_detected",
+        "device_ts": iso(clock.now()),
+        "data": {},
+    }).encode()
+    assert subscriber.handle_message("dosia/v1/disp-1/events/jam_detected", jam)
+    status = seeded.get_dispenser_status.execute("rosa")
+    assert status.jammed is True
+    assert "Atasco" in status.message
+    assert any("atasco" in notification.message for notification in seeded.notifier.sent)
+
+
+def test_dispensed_event_does_not_confirm_dose(seeded, clock):
+    occurrence_id = seeded.get_current_dose.execute("rosa").id
+    dispensed = json.dumps({
+        "event_id": "dispensed-1",
+        "seq": 1,
+        "type": "dose_dispensed",
+        "device_ts": iso(clock.now()),
+        "data": {"occurrence_id": occurrence_id},
+    }).encode()
+    envelope = parse_envelope("dosia/v1/disp-1/events/dose_dispensed", dispensed)
+
+    seeded.ingest_device_event.execute(envelope)
+
+    assert seeded.occurrences.get(occurrence_id).status.value == "SCHEDULED"
+    assert seeded.dispensers.get("disp-1").last_dispensed_occurrence_id == occurrence_id

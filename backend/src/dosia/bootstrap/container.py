@@ -11,13 +11,15 @@ from dosia.clinical_advice.adapters.secondary.in_memory_knowledge import (
 from dosia.clinical_advice.adapters.secondary.prescription_acl import PrescriptionActiveMedicationsAdapter
 from dosia.clinical_advice.application.use_cases.advice import AskPharmacologicalQuestion, IngestKnowledge
 from dosia.dispenser_iot.adapters.primary.mqtt_subscriber import MqttEventSubscriber
+from dosia.dispenser_iot.adapters.primary.websocket_gateway import DispenserWebSocketHub
 from dosia.dispenser_iot.adapters.secondary.in_memory_dispenser_repository import InMemoryDispenserRepository
 from dosia.dispenser_iot.adapters.secondary.mqtt_device_gateway import MqttDeviceGateway, NullDeviceGateway
 from dosia.dispenser_iot.adapters.secondary.prescription_acl import (
     PrescriptionDoseConfirmationAdapter, PrescriptionReadAdapter)
 from dosia.dispenser_iot.application.use_cases.dispenser import (
     GetDispenserStatus, IngestDeviceEvent, PublishScheduleToDevice, RegisterDispenser)
-from dosia.dispenser_iot.domain.model import BatteryLow
+from dosia.dispenser_iot.domain.model import (
+    BatteryLow, DispenserBackOnline, DispenserJamDetected, DispenserWentOffline)
 from dosia.identity_access.adapters.secondary.in_memory_repositories import (
     InMemoryCareCircleRepository, InMemoryPatientRepository)
 from dosia.identity_access.application.use_cases.identity import (
@@ -88,6 +90,8 @@ class Container:
 
         # --- use cases: DispenserIoT (con ACL hacia Prescription)
         rx = PrescriptionReadAdapter(self.occurrences, self.plans, self.clock)
+        self.prescription_reader = rx
+        self.websocket_hub = DispenserWebSocketHub()
         self.register_dispenser = RegisterDispenser(self.dispensers)
         self.ingest_device_event = IngestDeviceEvent(
             self.dispensers, PrescriptionDoseConfirmationAdapter(self.confirm_dose),
@@ -145,6 +149,12 @@ class Container:
             e.patient_id, f"No se registró la toma de {e.medication_name}."))
         bus.subscribe(BatteryLow, lambda e: self.notifier.notify_caregivers(
             e.patient_id, f"Batería baja del pastillero ({e.percent} %)."))
+        bus.subscribe(DispenserJamDetected, lambda e: self.notifier.notify_caregivers(
+            e.patient_id, "Se detectó un atasco en el pastillero."))
+        bus.subscribe(DispenserWentOffline, lambda e: self.notifier.notify_caregivers(
+            e.patient_id, "El pastillero perdió la conexión."))
+        bus.subscribe(DispenserBackOnline, lambda e: self.notifier.notify_caregivers(
+            e.patient_id, "El pastillero volvió a conectarse."))
 
     def start_mqtt(self) -> None:
         if self.mqtt_client and self.mqtt_subscriber:

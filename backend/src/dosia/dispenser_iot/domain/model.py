@@ -45,7 +45,7 @@ class DeviceEventEnvelope:
     dispenser_id: str
     seq: int
     device_ts: datetime
-    type: str            # dose_taken | heartbeat | connectivity
+    type: str            # dose_dispensed | dose_taken | jam_detected | heartbeat | connectivity
     data: dict
 
 
@@ -87,6 +87,12 @@ class ClockDriftDetected(DomainEvent):
     offset_seconds: float
 
 
+@dataclass(frozen=True, kw_only=True)
+class DispenserJamDetected(DomainEvent):
+    dispenser_id: str
+    patient_id: str
+
+
 # --- políticas --------------------------------------------------------
 @dataclass(frozen=True)
 class LowBatteryPolicy:
@@ -124,6 +130,9 @@ class Dispenser:
     missing: set[int] = field(default_factory=set)
     processed_ids: "OrderedDict[str, None]" = field(default_factory=OrderedDict)
     low_battery_alerted: bool = False
+    jammed: bool = False
+    last_dispensed_occurrence_id: str | None = None
+    last_dispensed_at: datetime | None = None
     _events: list[DomainEvent] = field(default_factory=list, repr=False)
 
     DEDUP_CAPACITY = 2000
@@ -144,13 +153,16 @@ class Dispenser:
         return IngestResult(IngestStatus.ACCEPTED, tuple(sorted(self.missing)))
 
     def update_from_heartbeat(self, device_ts: datetime, server_now: datetime, battery: BatteryLevel,
-                              battery_policy: LowBatteryPolicy, clock_policy: ClockTrustPolicy) -> None:
+                              battery_policy: LowBatteryPolicy, clock_policy: ClockTrustPolicy,
+                              jammed: bool | None = None) -> None:
         self.battery = battery
         offset = device_ts - server_now
         self.clock_drift = ClockDrift(offset, server_now)
         if abs(offset) > clock_policy.max_drift:
             self._events.append(ClockDriftDetected(
                 occurred_at=server_now, dispenser_id=self.id, offset_seconds=offset.total_seconds()))
+        if jammed is not None:
+            self.update_jam(jammed, server_now)
         low = battery_policy.is_low(battery)
         if low and not self.low_battery_alerted:  # disparo por flanco
             self._events.append(BatteryLow(
@@ -167,6 +179,18 @@ class Dispenser:
             self._events.append(DispenserWentOffline(occurred_at=now, dispenser_id=self.id, patient_id=self.patient_id))
         elif previous == ConnectivityMode.OFFLINE and mode == ConnectivityMode.ONLINE:
             self._events.append(DispenserBackOnline(occurred_at=now, dispenser_id=self.id, patient_id=self.patient_id))
+
+    def update_jam(self, jammed: bool, now: datetime) -> None:
+        if jammed == self.jammed:
+            return
+        self.jammed = jammed
+        if jammed:
+            self._events.append(DispenserJamDetected(
+                occurred_at=now, dispenser_id=self.id, patient_id=self.patient_id))
+
+    def record_dispensed(self, occurrence_id: str, now: datetime) -> None:
+        self.last_dispensed_occurrence_id = occurrence_id
+        self.last_dispensed_at = now
 
     def pull_events(self) -> list[DomainEvent]:
         events, self._events = self._events, []

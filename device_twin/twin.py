@@ -81,10 +81,11 @@ class DigitalTwin:
         was_offline = not self.online
         self.online = online
         if online and was_offline:
-            self._emit("connectivity", {"mode": "ONLINE"})
             self.flush()
+            self._emit("connectivity", {"mode": "ONLINE"})
         elif not online:
             self.outbox.append(self._build("connectivity", {"mode": "OFFLINE"}))  # se enviará al volver
+            self._save()
 
     # --- mensajes del servidor --------------------------------------------
     def handle_command(self, topic: str, payload: bytes) -> None:

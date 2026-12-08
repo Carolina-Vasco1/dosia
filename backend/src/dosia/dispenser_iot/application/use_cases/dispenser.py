@@ -62,7 +62,14 @@ class IngestDeviceEvent:
                 env.device_ts, now,
                 BatteryLevel(int(env.data["battery_percent"]),
                              timedelta(hours=float(env.data["autonomy_hours"]))),
-                self._battery_policy, self._clock_policy)
+                self._battery_policy, self._clock_policy, env.data.get("jammed"))
+        elif env.type == "dose_dispensed":
+            occurrence_id = str(env.data.get("occurrence_id", "")).strip()
+            if not occurrence_id:
+                raise DomainError("El evento de dispensación requiere occurrence_id")
+            dispenser.record_dispensed(occurrence_id, now)
+        elif env.type == "jam_detected":
+            dispenser.update_jam(True, now)
         elif env.type == "connectivity":
             dispenser.update_connectivity(ConnectivityMode(env.data["mode"]), now)
 
@@ -103,6 +110,7 @@ class PillboxStatus:
     connectivity: str
     offline_notice: bool
     clock_drift_seconds: float | None
+    jammed: bool = False
 
 
 class GetDispenserStatus:
@@ -116,10 +124,19 @@ class GetDispenserStatus:
             return PillboxStatus("Aún no hay un pastillero vinculado.", None, None, pending, "UNKNOWN", False, None)
         mode = d.connectivity.mode if d.connectivity else ConnectivityMode.ONLINE
         low = d.low_battery_alerted
+        if d.jammed:
+            message = "Atasco detectado en el pastillero."
+        elif low:
+            message = "Revisa la batería de tu pastillero."
+        elif mode != ConnectivityMode.ONLINE:
+            message = "Pastillero desconectado."
+        else:
+            message = "Todo está bien"
         return PillboxStatus(
-            message="Revisa la batería de tu pastillero." if low else "Todo está bien",
+            message=message,
             battery_percent=d.battery.percent if d.battery else None,
             autonomy_days=round(d.battery.estimated_autonomy.total_seconds() / 86400, 1) if d.battery else None,
             pending_today=pending, connectivity=mode.value,
             offline_notice=mode != ConnectivityMode.ONLINE,
-            clock_drift_seconds=d.clock_drift.offset.total_seconds() if d.clock_drift else None)
+            clock_drift_seconds=d.clock_drift.offset.total_seconds() if d.clock_drift else None,
+            jammed=d.jammed)

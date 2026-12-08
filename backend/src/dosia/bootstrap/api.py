@@ -8,6 +8,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.responses import FileResponse
+from dotenv import load_dotenv
 
 from dosia.bootstrap.container import Container
 from dosia.bootstrap.settings import Settings
@@ -40,19 +41,39 @@ async def _periodic(container: Container) -> None:
         await asyncio.sleep(60)
 
 
+async def _periodic_device_sync(container: Container) -> None:
+    while True:
+        try:
+            now = container.clock.now()
+            await container.websocket_hub.sync_all(
+                container.dispensers, container.prescription_reader, now)
+            await container.websocket_hub.send_all_pings(container.dispensers, now)
+        except Exception:  # noqa: BLE001
+            log.exception("Fallo sincronizando gemelos WebSocket")
+        await asyncio.sleep(10)
+
+
 def create_app(container: Container | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         c: Container = app.state.container
         c.start_mqtt()
-        task = asyncio.create_task(_periodic(c)) if c.settings.background_jobs else None
+        tasks = (
+            [asyncio.create_task(_periodic(c)), asyncio.create_task(_periodic_device_sync(c))]
+            if c.settings.background_jobs
+            else []
+        )
         yield
-        if task:
+        for task in tasks:
             task.cancel()
 
     app = FastAPI(title="DOSIA API", version="0.1.0", lifespan=lifespan)
-    settings = Settings()
-    app.state.container = container or Container(settings, mqtt_client=_build_mqtt_client(settings))
+    if container is None:
+        load_dotenv(Path(__file__).resolve().parents[3] / ".env", override=False)
+        settings = Settings()
+        app.state.container = Container(settings, mqtt_client=_build_mqtt_client(settings))
+    else:
+        app.state.container = container
     for r in (identity_router, prescription_router, dispenser_router, advice_router):
         app.include_router(r)
 

@@ -44,7 +44,9 @@ def test_power_cut_offline_dose_then_sync(seeded, clock):
     assert not twin.outbox
     occ_taken = [o for o in seeded.pull_changes.execute("rosa", 0)[0] if o.status == "TAKEN"]
     assert len(occ_taken) == 1                   # QoS1 duplicado => una sola confirmación
-    assert len(seeded.notifier.sent) == 1
+    status = seeded.get_dispenser_status.execute("rosa")
+    assert status.connectivity == "ONLINE"
+    assert sum("tomó Losartán" in note.message for note in seeded.notifier.sent) == 1
 
 
 def test_resend_command_fills_gap(seeded, clock):
