@@ -7,12 +7,13 @@
     "android": "expo start --android",
     "ios": "expo start --ios",
     "typecheck": "tsc --noEmit",
-    "test": "node --experimental-strip-types --test src/features/today/domain/doseOccurrence.test.ts"
+    "test": "node --experimental-strip-types --test src/features/today/domain/doseOccurrence.test.ts src/features/today/application/doseUseCases.test.ts src/features/pillbox/application/prescriptions.test.ts"
   },
   "dependencies": {
     "@expo-google-fonts/atkinson-hyperlegible": "^0.2.3",
     "@expo-google-fonts/nunito": "^0.2.3",
     "@expo/vector-icons": "^15.0.2",
+    "@react-native-community/datetimepicker": "9.2.1",
     "@react-native-community/netinfo": "12.0.1",
     "@react-navigation/bottom-tabs": "^6.5.20",
     "@react-navigation/native": "^6.1.17",
@@ -21,6 +22,7 @@
     "expo-constants": "~58.0.16",
     "expo-crypto": "~58.0.9",
     "expo-font": "~58.0.12",
+    "expo-notifications": "~58.1.11",
     "expo-speech": "~58.0.4",
     "expo-speech-recognition": "^1.0.0",
     "expo-sqlite": "~58.0.18",
@@ -31,6 +33,7 @@
     "react-native-screens": "~4.30.1"
   },
   "devDependencies": {
+    "@types/node": "^26.6.11",
     "@types/react": "^19.1.1",
     "typescript": "~6.0.3"
   }

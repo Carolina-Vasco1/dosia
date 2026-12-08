@@ -7,6 +7,7 @@
     "userInterfaceStyle": "light",
     "plugins": [
       "expo-sqlite",
+      "expo-notifications",
       [
         "expo-speech-recognition",
         {
@@ -14,7 +15,8 @@
           "speechRecognitionPermission": "Dosia usa el reconocimiento de voz para entender tu pregunta."
         }
       ],
-      "expo-asset"
+      "expo-asset",
+      "@react-native-community/datetimepicker"
     ]
   }
 }

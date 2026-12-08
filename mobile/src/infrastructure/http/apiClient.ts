@@ -20,14 +20,17 @@ const mapDose = (d: ApiDose): DoseOccurrence => ({
 export class ApiClient implements SyncRemote, PillboxRemote, AdviceRemote, PrescriptionsRemote {
   constructor(private baseUrl: string, private patientId: string, private timeoutMs = 8000) {}
 
-  private async request<T>(path: string, init?: RequestInit): Promise<T> {
+  private async request<T>(path: string, init?: RequestInit, timeoutMs = this.timeoutMs): Promise<T> {
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), this.timeoutMs);
+    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
     try {
       const res = await fetch(this.baseUrl + path, {
         ...init, signal: ctrl.signal, headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) },
       });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      if (!res.ok) {
+        const detail = await res.text();
+        throw new Error(`HTTP ${res.status}${detail ? `: ${detail}` : ""}`);
+      }
       return (await res.json()) as T;
     } finally { clearTimeout(timer); }
   }
@@ -47,9 +50,19 @@ export class ApiClient implements SyncRemote, PillboxRemote, AdviceRemote, Presc
   }
 
   async fetch(): Promise<RemotePillbox> {
-    const r = await this.request<{ message: string; battery_percent: number | null; autonomy_days: number | null }>(
+    const r = await this.request<{
+      message: string;
+      battery_percent: number | null;
+      autonomy_days: number | null;
+      jammed: boolean;
+    }>(
       `/patients/${this.patientId}/pillbox`);
-    return { message: r.message, batteryPercent: r.battery_percent, autonomyDays: r.autonomy_days };
+    return {
+      message: r.message,
+      batteryPercent: r.battery_percent,
+      autonomyDays: r.autonomy_days,
+      jammed: r.jammed,
+    };
   }
 
   ask(question: string): Promise<Advice> {
@@ -66,10 +79,26 @@ export class ApiClient implements SyncRemote, PillboxRemote, AdviceRemote, Presc
   async addPrescription(input: NewPrescriptionInput): Promise<void> {
     await this.request(`/patients/${this.patientId}/prescriptions`, {
       method: "POST",
-      body: JSON.stringify({ medication_name: input.name, quantity: input.quantity, local_times: [input.time] }),
-    });
+      body: JSON.stringify({
+        medication_name: input.name, quantity: input.quantity, unit: input.unit, local_times: input.times,
+        start: input.start, end: input.end,
+      }),
+    }, 60_000);
+  }
+  async updatePrescription(id: string, input: NewPrescriptionInput): Promise<void> {
+    await this.request(`/patients/${this.patientId}/prescriptions/${encodeURIComponent(id)}`, {
+      method: "PUT",
+      body: JSON.stringify({
+        medication_name: input.name, quantity: input.quantity, unit: input.unit, local_times: input.times,
+        start: input.start, end: input.end,
+      }),
+    }, 60_000);
   }
   async removePrescription(id: string): Promise<void> {
-    await this.request(`/patients/${this.patientId}/prescriptions/${encodeURIComponent(id)}`, { method: "DELETE" });
+    await this.request(
+      `/patients/${this.patientId}/prescriptions/${encodeURIComponent(id)}`,
+      { method: "DELETE" },
+      60_000,
+    );
   }
 }

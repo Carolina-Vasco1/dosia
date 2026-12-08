@@ -2,7 +2,12 @@ import type { Clock } from "../../../shared/clock";
 import type { ConnectivityMonitor } from "../../../shared/ports";
 import type { DoseStore, KeyValueStore, OutboxStore } from "../../today/ports";
 
-export interface RemotePillbox { batteryPercent: number | null; autonomyDays: number | null; message: string }
+export interface RemotePillbox {
+  batteryPercent: number | null;
+  autonomyDays: number | null;
+  message: string;
+  jammed: boolean;
+}
 export interface PillboxRemote { fetch(): Promise<RemotePillbox> }
 
 export interface PillboxView {
@@ -11,6 +16,7 @@ export interface PillboxView {
   pendingToday: number;
   offline: boolean;
   unsyncedRecords: number;
+  jammed: boolean;
 }
 
 const CACHE_KEY = "pillbox.last";
@@ -35,6 +41,7 @@ export class GetPillboxStatus {
       message: info?.message ?? "Todo está bien",
       autonomyDays: info?.autonomyDays ?? null,
       pendingToday, offline: !reachable, unsyncedRecords: await this.outbox.pendingCount(),
+      jammed: info?.jammed ?? false,
     };
   }
 }
