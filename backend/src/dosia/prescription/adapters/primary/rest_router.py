@@ -125,6 +125,8 @@ class NewPrescriptionBody(BaseModel):
     quantity: Decimal = Field(default=Decimal("1"), gt=0)
     unit: DoseUnit = DoseUnit.TABLET
     local_times: list[time] = Field(min_length=1, max_length=12)
+    start: date | None = None
+    end: date | None = None
 
 
 @router.get("/patients/{patient_id}/prescriptions")
@@ -141,13 +143,34 @@ def add_prescription(patient_id: str, body: NewPrescriptionBody, request: Reques
     try:
         report = c.upsert_prescription.execute(patient_id, rx_id, NewPrescription(
             body.medication_name, body.active_ingredient or body.medication_name,
-            body.quantity, body.unit, tuple(body.local_times)), default_zone=zone)
+            body.quantity, body.unit, tuple(body.local_times), body.start, body.end), default_zone=zone)
     except (ValueError, DomainError) as exc:
         raise HTTPException(422, str(exc))
     return {"id": rx_id, **report.__dict__}
 
 
+@router.put("/patients/{patient_id}/prescriptions/{prescription_id}")
+def update_prescription(patient_id: str, prescription_id: str, body: NewPrescriptionBody, request: Request):
+    c = _c(request)
+    plan = c.plans.get(patient_id)
+    if not plan or not any(p.id == prescription_id and p.active for p in plan.prescriptions):
+        raise HTTPException(404, "Pastilla no encontrada")
+    patient = c.patients.get(patient_id)
+    zone = patient.time_zone.name if patient else "America/Guayaquil"
+    try:
+        report = c.upsert_prescription.execute(patient_id, prescription_id, NewPrescription(
+            body.medication_name, body.active_ingredient or body.medication_name,
+            body.quantity, body.unit, tuple(body.local_times), body.start, body.end), default_zone=zone)
+    except (ValueError, DomainError) as exc:
+        raise HTTPException(422, str(exc))
+    return {"id": prescription_id, **report.__dict__}
+
+
 @router.delete("/patients/{patient_id}/prescriptions/{prescription_id}")
 def remove_prescription(patient_id: str, prescription_id: str, request: Request):
-    _c(request).remove_prescription.execute(patient_id, prescription_id)
+    c = _c(request)
+    plan = c.plans.get(patient_id)
+    if not plan or not any(p.id == prescription_id and p.active for p in plan.prescriptions):
+        raise HTTPException(404, "Pastilla no encontrada")
+    c.remove_prescription.execute(patient_id, prescription_id)
     return {"ok": True}

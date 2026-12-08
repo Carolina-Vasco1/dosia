@@ -12,7 +12,7 @@ from dosia.prescription.domain.value_objects import DoseRegimen, DoseUnit, Medic
 from dosia.shared_kernel.clock import ClockPort
 from dosia.shared_kernel.errors import DomainError
 from dosia.shared_kernel.events import EventPublisher
-from dosia.shared_kernel.types import IanaTimeZone
+from dosia.shared_kernel.types import IanaTimeZone, iso
 
 
 @dataclass(frozen=True)
@@ -33,6 +33,8 @@ class PrescriptionView:
     quantity: str
     unit: str
     times: list[str]
+    start: date
+    end: date | None
 
 
 class UpsertPrescription:
@@ -74,7 +76,9 @@ class RemovePrescription:
         plan.deactivate(prescription_id)
         self._plans.save(plan)
         now = self._clock.now()
-        reconcile_occurrences(self._occ, self._gen, plan, now)   # cancela las tomas futuras
+        reconcile_occurrences(self._occ, self._gen, plan, now)
+        if hasattr(self._occ, "cancel_by_prescription"):
+            self._occ.cancel_by_prescription(patient_id, prescription_id, iso(now))
         self._pub.publish([TreatmentPlanChanged(occurred_at=now, patient_id=patient_id)])
 
 
@@ -87,5 +91,6 @@ class ListPrescriptions:
         if plan is None:
             return []
         return [PrescriptionView(p.id, p.regimen.medication_name, f"{p.regimen.quantity.normalize():f}",
-                                 p.regimen.unit.value, [t.strftime("%H:%M") for t in p.schedule.local_times])
+                                 p.regimen.unit.value, [t.strftime("%H:%M") for t in p.schedule.local_times],
+                                 p.schedule.start, p.schedule.end)
                 for p in plan.active_prescriptions]

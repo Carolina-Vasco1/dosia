@@ -121,7 +121,8 @@ class SqliteDoseOccurrenceRepository:
             row["change_seq"] = self._next_seq()
             row["expected"] = occurrence.version
             cur = self._db.conn.execute(
-                """UPDATE dose_occurrence SET status=:status, taken_at=:taken_at,
+                """UPDATE dose_occurrence SET medication_name=:medication_name,
+                   dose_label=:dose_label, status=:status, taken_at=:taken_at,
                    timeliness=:timeliness, confirmations=:confirmations, updated_at=:updated_at,
                    change_seq=:change_seq, version=version+1
                    WHERE id=:id AND version=:expected""", row)

@@ -37,7 +37,16 @@ def reconcile_occurrences(repo: DoseOccurrenceRepository, generator: OccurrenceG
             created += 1
             continue
         current = repo.get(occ_id)
-        if current and current.status == OccurrenceStatus.CANCELLED and current.reinstate(now):
+        if current is None:
+            continue
+        if current.status == OccurrenceStatus.CANCELLED and current.reinstate(now):
             repo.save(current)
             reinstated += 1
+        elif current.status == OccurrenceStatus.SCHEDULED and (
+            current.medication_name != occ.medication_name or current.dose_label != occ.dose_label
+        ):
+            current.medication_name = occ.medication_name
+            current.dose_label = occ.dose_label
+            current.updated_at = now
+            repo.save(current)
     return ReconcileReport(created, cancelled, reinstated)

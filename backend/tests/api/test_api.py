@@ -41,3 +41,86 @@ def test_ask_endpoint(container):
         {"id": "w", "medication_name": "Warfarina", "quantity": 1, "local_times": ["08:00"], "start": "2026-12-01"}]})
     body = api.post("/advice/ask", json={"patient_id": "rosa", "question": "¿Puedo tomar ibuprofeno?"}).json()
     assert body["warnings"][0]["severity"] == "HIGH"
+
+
+def test_prescription_crud_endpoints(container):
+    api = client_for(container)
+    created = api.post("/patients/rosa/prescriptions", json={
+        "medication_name": "Losartán",
+        "quantity": 1,
+        "local_times": ["14:00"],
+        "start": "2026-12-02",
+    })
+    assert created.status_code == 201
+    prescription_id = created.json()["id"]
+
+    updated = api.put(f"/patients/rosa/prescriptions/{prescription_id}", json={
+        "medication_name": "Losartán",
+        "quantity": 2,
+        "local_times": ["14:00", "20:00"],
+        "start": "2026-12-02",
+    })
+    assert updated.status_code == 200
+    listed = api.get("/patients/rosa/prescriptions").json()["prescriptions"]
+    assert listed == [{
+        "id": prescription_id,
+        "medication_name": "Losartán",
+        "quantity": "2",
+        "unit": "pastilla",
+        "times": ["14:00", "20:00"],
+        "start": "2026-12-02",
+        "end": None,
+    }]
+
+    edited = api.put(f"/patients/rosa/prescriptions/{prescription_id}", json={
+        "medication_name": "Losartán ajustado",
+        "quantity": 3,
+        "local_times": ["14:00"],
+    })
+    assert edited.status_code == 200
+    current = api.get("/patients/rosa/doses/current").json()
+    assert current["medication_name"] == "Losartán ajustado"
+    assert current["dose_label"] == "3 pastillas"
+
+    assert api.delete(f"/patients/rosa/prescriptions/{prescription_id}").status_code == 200
+    assert api.get("/patients/rosa/prescriptions").json()["prescriptions"] == []
+
+
+def test_prescription_start_date_delays_future_doses(container):
+    api = client_for(container)
+    created = api.post("/patients/rosa/prescriptions", json={
+        "medication_name": "Losartán",
+        "quantity": 1,
+        "local_times": ["14:00"],
+        "start": "2026-12-04",
+    })
+
+    assert created.status_code == 201
+    assert api.get("/patients/rosa/prescriptions").json()["prescriptions"][0]["start"] == "2026-12-04"
+    assert api.get("/patients/rosa/doses/current").json() is None
+
+
+def test_prescription_crud_rejects_unknown_ids(container):
+    api = client_for(container)
+    body = {"medication_name": "Losartán", "quantity": 1, "local_times": ["14:00"]}
+
+    assert api.put("/patients/rosa/prescriptions/missing", json=body).status_code == 404
+    assert api.delete("/patients/rosa/prescriptions/missing").status_code == 404
+
+
+def test_websocket_twin_receives_ping_and_dose_schedule(container):
+    api = client_for(container)
+    assert api.post("/patients/rosa/dispenser", json={"dispenser_id": "disp-1"}).status_code == 201
+    created = api.post("/patients/rosa/prescriptions", json={
+        "medication_name": "Losartán",
+        "quantity": 1,
+        "local_times": ["14:00"],
+    })
+    assert created.status_code == 201
+
+    with api.websocket_connect("/ws/dispenser/disp-1") as socket:
+        assert socket.receive_json()["type"] == "PING"
+        schedule = socket.receive_json()
+        assert schedule["type"] == "DISPENSE_DOSE"
+        assert schedule["action"] == "SCHEDULE"
+        assert any(item["medication_name"] == "Losartán" for item in schedule["items"])
