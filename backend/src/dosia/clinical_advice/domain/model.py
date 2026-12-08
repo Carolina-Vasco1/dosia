@@ -151,6 +151,11 @@ class AdviceComposer:
         self._confidence = confidence or ConfidencePolicy()
 
     def compose(self, draft: DraftAdvice, retrieved: list[KnowledgeFragment]) -> ClinicalAdvice:
+        if not retrieved:
+            return self._withheld("NO_EVIDENCE")
+        if not self._confidence.sufficient(draft.confidence):
+            return self._withheld("LOW_CONFIDENCE")
+
         by_id = {f.id: f for f in retrieved}
 
         warnings: list[InteractionWarning] = []
@@ -161,7 +166,7 @@ class AdviceComposer:
             if self._prescribing.violates(w_text):
                 a, b = (list(w.ingredients) + ["", ""])[:2]
                 w_text = (
-                    f"Consulta con tu médico antes de combinar {a} y {b}."
+                    f"No combines {a} y {b} sin consultar a tu médico o farmacéutico."
                     if a or b
                     else SAFE_NO_PRESCRIBING_MSG
                 )

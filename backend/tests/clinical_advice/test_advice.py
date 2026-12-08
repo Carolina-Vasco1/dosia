@@ -24,6 +24,12 @@ def test_ibuprofen_with_warfarin_raises_high_warning(seeded, clock):
     assert "consulta a tu médico" in dto.disclaimer.lower()
 
 
+def test_conjugated_tomar_question_is_pharmacological(seeded):
+    dto = ask(seeded, "¿Cómo se toma el ibuprofeno?")
+    assert not dto.withheld
+    assert dto.warnings
+
+
 def test_no_known_interaction_does_not_claim_safety(seeded):
     dto = ask(seeded, "¿Puedo tomar aspirina?")   # sin warfarina en el plan: no hay par en el corpus
     assert dto.withheld or "no descarta" in dto.answer.lower() or not dto.warnings
@@ -55,3 +61,10 @@ def test_check_active_medications(seeded, clock):
     from datetime import date, time
     dto = seeded.ask_question.check_active_medications("rosa")
     assert isinstance(dto.warnings, list)   # el plan nuevo solo tiene warfarina: sin pares => sin advertencias
+
+
+def test_non_pharmacological_question_is_refused(seeded):
+    dto = seeded.ask_question.execute("rosa", "Dame una receta de cocina")
+    assert dto.withheld is True
+    assert "Desconozco ese tema" in dto.answer
+    assert dto.warnings == []

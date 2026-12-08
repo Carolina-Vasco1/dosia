@@ -6,10 +6,15 @@ from dataclasses import dataclass
 from dosia.clinical_advice.application.ports import (
     ActiveMedicationsPort, KnowledgeIndexPort, KnowledgeRetrieverPort, LlmPort)
 from dosia.clinical_advice.domain.model import (
-    AdviceComposer, AdviceWithheld, ClinicalAdvice, InteractionWarningRaised, KnowledgeFragment,
-    Severity, normalize)
+    DISCLAIMER, AdviceComposer, AdviceWithheld, ClinicalAdvice, InteractionWarningRaised,
+    KnowledgeFragment, Severity, normalize)
 from dosia.shared_kernel.clock import ClockPort
 from dosia.shared_kernel.events import EventPublisher
+
+_MEDICAL_CONTEXT = re.compile(
+    r"\b(?:medicamentos?|pastillas?|farmacos?|farmacolog\w*|dosis|interacciones?|"
+    r"contraindicaciones?|efectos?|tom\w*|tratamiento|para\s+que\s+sirve)\b")
+_COOKING_CONTEXT = re.compile(r"\b(?:cocina|cocinar|hornear|postre)\b")
 
 
 def extract_ingredients(text: str, vocabulary: dict[str, str]) -> list[str]:
@@ -36,6 +41,20 @@ def extract_mentioned_terms(text: str, vocabulary: dict[str, str], active: list[
     }
     candidates = [tok for tok in cleaned.split() if len(tok) >= 4 and tok not in stop]
     return list(dict.fromkeys(candidates))
+
+
+def is_pharmacological_question(question: str, vocabulary: dict[str, str], active: list[str]) -> bool:
+    normalized = normalize(question)
+    if _COOKING_CONTEXT.search(normalized):
+        return False
+    if _MEDICAL_CONTEXT.search(normalized):
+        return True
+    terms = [*active, *vocabulary.keys(), *vocabulary.values()]
+    return any(
+        re.search(rf"(?<!\w){re.escape(normalize(term))}(?!\w)", normalized)
+        for term in terms
+        if term.strip()
+    )
 
 
 @dataclass(frozen=True)
@@ -88,6 +107,17 @@ class AskPharmacologicalQuestion:
     def execute(self, patient_id: str, question: str) -> AdviceDTO:
         vocab = self._retriever.vocabulary()
         active = sorted({vocab.get(i.name, i.name) for i in self._active.active_ingredients(patient_id)})
+        if not is_pharmacological_question(question, vocab, active):
+            now = self._clock.now()
+            self._pub.publish([AdviceWithheld(
+                occurred_at=now, patient_id=patient_id, reason="OUT_OF_SCOPE")])
+            return AdviceDTO(
+                "Desconozco ese tema. Solo puedo orientar sobre información farmacológica "
+                "de medicamentos y advertencias respaldadas por las fuentes disponibles.",
+                [],
+                DISCLAIMER,
+                True,
+            )
         mentioned = extract_mentioned_terms(question, vocab, active)
         return self._run(patient_id, question, active, mentioned)
 
