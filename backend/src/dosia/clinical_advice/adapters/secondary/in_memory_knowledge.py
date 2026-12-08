@@ -35,8 +35,8 @@ class InMemoryKnowledgeRetriever:
     def retrieve(self, query: str, ingredients: list[str], k: int = 6) -> list[KnowledgeFragment]:
         wanted = {normalize(i) for i in ingredients}
         scored = [(len(f.ingredients & wanted), f) for f in self._fragments]
-        # solo fragmentos donde coinciden >= 2 ingredientes (un par de la consulta)
-        hits = sorted((x for x in scored if x[0] >= 2), key=lambda x: -x[0])
+        # Permite referencias de un fármaco y fragmentos de interacciones entre varios.
+        hits = sorted((x for x in scored if x[0] >= 1), key=lambda x: -x[0])
         return [f for _, f in hits[:k]]
 
     def upsert(self, fragments: list[KnowledgeFragment]) -> int:

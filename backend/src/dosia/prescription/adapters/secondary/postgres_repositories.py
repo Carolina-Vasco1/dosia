@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import json
 import threading
-from datetime import date, datetime, time, timezone
+from contextlib import contextmanager
+from datetime import datetime, timezone
 from decimal import Decimal
 
 import psycopg
@@ -39,8 +40,24 @@ CREATE INDEX IF NOT EXISTS ix_occ_patient_time ON dose_occurrence (patient_id, s
 CREATE INDEX IF NOT EXISTS ix_occ_patient_seq ON dose_occurrence (patient_id, change_seq);
 CREATE TABLE IF NOT EXISTS treatment_plan (
     patient_id TEXT PRIMARY KEY,
-    body TEXT NOT NULL
+    time_zone TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS prescription_schedule (
+    patient_id TEXT NOT NULL REFERENCES treatment_plan(patient_id) ON DELETE CASCADE,
+    prescription_id TEXT NOT NULL,
+    medication_name TEXT NOT NULL,
+    active_ingredient TEXT NOT NULL,
+    quantity NUMERIC NOT NULL CHECK (quantity > 0),
+    unit TEXT NOT NULL,
+    start_date DATE NOT NULL,
+    end_date DATE,
+    local_time TIME NOT NULL,
+    active BOOLEAN NOT NULL DEFAULT TRUE,
+    PRIMARY KEY (patient_id, prescription_id, local_time),
+    CHECK (end_date IS NULL OR end_date >= start_date)
+);
+CREATE INDEX IF NOT EXISTS ix_prescription_schedule_patient_active
+    ON prescription_schedule (patient_id, active, start_date);
 """
 
 
@@ -68,12 +85,54 @@ def _parse_dt(raw: object) -> datetime:
 
 class PostgresDatabase:
     def __init__(self, dsn: str) -> None:
-        self.conn = psycopg.connect(dsn, row_factory=dict_row, autocommit=False)
+        self.dsn = dsn
         self.lock = threading.RLock()
-        with self.lock:
-            with self.conn.cursor() as cur:
+        self.conn = self._open_connection()
+
+    def _open_connection(self):
+        connection = psycopg.connect(self.dsn, row_factory=dict_row, autocommit=False)
+        try:
+            with connection.cursor() as cur:
                 cur.execute(PG_SCHEMA)
+            connection.commit()
+        except Exception:
+            connection.close()
+            raise
+        return connection
+
+    def ensure_connected(self) -> None:
+        if self.conn.closed:
+            self.conn = self._open_connection()
+
+    def _invalidate_connection(self) -> None:
+        if not self.conn.closed:
+            self.conn.close()
+
+    @contextmanager
+    def cursor(self):
+        with self.lock:
+            self.ensure_connected()
+            try:
+                with self.conn.cursor() as cur:
+                    yield cur
+            except psycopg.OperationalError:
+                self._invalidate_connection()
+                raise
+
+    def commit(self) -> None:
+        try:
             self.conn.commit()
+        except psycopg.OperationalError:
+            self._invalidate_connection()
+            raise
+
+    def rollback(self) -> None:
+        if self.conn.closed:
+            return
+        try:
+            self.conn.rollback()
+        except psycopg.OperationalError:
+            self._invalidate_connection()
 
 
 class PostgresDoseOccurrenceRepository:
@@ -147,15 +206,16 @@ class PostgresDoseOccurrenceRepository:
 
     def get(self, occurrence_id: str) -> DoseOccurrence | None:
         with self._db.lock:
-            with self._db.conn.cursor() as cur:
+            with self._db.cursor() as cur:
                 cur.execute("SELECT * FROM dose_occurrence WHERE id = %s", (occurrence_id,))
                 r = cur.fetchone()
+            self._db.commit()
         return self._from_row(r) if r else None
 
     def add_if_absent(self, occurrence: DoseOccurrence) -> bool:
         row = self._to_row(occurrence)
         with self._db.lock:
-            with self._db.conn.cursor() as cur:
+            with self._db.cursor() as cur:
                 row["change_seq"] = self._next_seq(cur)
                 cur.execute(
                     """
@@ -172,13 +232,13 @@ class PostgresDoseOccurrenceRepository:
                     row,
                 )
                 inserted = cur.rowcount == 1
-            self._db.conn.commit()
+            self._db.commit()
             return inserted
 
     def save(self, occurrence: DoseOccurrence) -> None:
         row = self._to_row(occurrence)
         with self._db.lock:
-            with self._db.conn.cursor() as cur:
+            with self._db.cursor() as cur:
                 row["change_seq"] = self._next_seq(cur)
                 row["expected"] = occurrence.version
                 cur.execute(
@@ -198,7 +258,7 @@ class PostgresDoseOccurrenceRepository:
                     row,
                 )
                 updated = cur.rowcount
-            self._db.conn.commit()
+            self._db.commit()
             if updated == 0:
                 raise ConcurrencyError(occurrence.id.value)
         occurrence.version += 1
@@ -206,7 +266,7 @@ class PostgresDoseOccurrenceRepository:
     def cancel_by_prescription(self, patient_id: str, prescription_id: str, updated_at_iso: str) -> int:
         """Marca como CANCELLED las ocurrencias pendientes de una prescripción eliminada y avanza change_seq."""
         with self._db.lock:
-            with self._db.conn.cursor() as cur:
+            with self._db.cursor() as cur:
                 cur.execute(
                     """
                     SELECT id FROM dose_occurrence
@@ -231,14 +291,15 @@ class PostgresDoseOccurrenceRepository:
                         (updated_at_iso, change_seq, occurrence_id),
                     )
                 count = len(occurrence_ids)
-            self._db.conn.commit()
+            self._db.commit()
             return count
 
     def _query(self, sql: str, params: tuple) -> list[DoseOccurrence]:
         with self._db.lock:
-            with self._db.conn.cursor() as cur:
+            with self._db.cursor() as cur:
                 cur.execute(sql, params)
                 rows = cur.fetchall()
+            self._db.commit()
         return [self._from_row(r) for r in rows]
 
     def list_between(self, patient_id: str, start: datetime, end: datetime) -> list[DoseOccurrence]:
@@ -263,13 +324,14 @@ class PostgresDoseOccurrenceRepository:
 
     def list_changed_since(self, patient_id: str, cursor: int, limit: int = 500):
         with self._db.lock:
-            with self._db.conn.cursor() as cur:
+            with self._db.cursor() as cur:
                 cur.execute(
                     "SELECT * FROM dose_occurrence WHERE patient_id = %s AND change_seq > %s "
                     "ORDER BY change_seq LIMIT %s",
                     (patient_id, cursor, limit),
                 )
                 rows = cur.fetchall()
+            self._db.commit()
         if not rows:
             return [], cursor
         return [self._from_row(r) for r in rows], int(rows[-1]["change_seq"])
@@ -281,73 +343,107 @@ class PostgresTreatmentPlanRepository:
 
     def get(self, patient_id: str) -> TreatmentPlan | None:
         with self._db.lock:
-            with self._db.conn.cursor() as cur:
-                cur.execute("SELECT body FROM treatment_plan WHERE patient_id = %s", (patient_id,))
-                r = cur.fetchone()
-        if not r or r.get("body") is None:
-            return None
+            with self._db.cursor() as cur:
+                cur.execute("SELECT time_zone FROM treatment_plan WHERE patient_id = %s", (patient_id,))
+                plan_row = cur.fetchone()
+                if plan_row:
+                    cur.execute(
+                        """
+                        SELECT prescription_id, medication_name, active_ingredient, quantity, unit,
+                               start_date, end_date, local_time, active
+                        FROM prescription_schedule
+                        WHERE patient_id = %s
+                        ORDER BY prescription_id, local_time
+                        """,
+                        (patient_id,),
+                    )
+                    rows = cur.fetchall()
+                else:
+                    rows = []
+            self._db.commit()
 
-        decoded = _decode_json_field(r["body"], {})
-        if not isinstance(decoded, dict) or "zone" not in decoded:
+        if not plan_row:
             return None
-
-        zone = IanaTimeZone(decoded["zone"])
+        zone = IanaTimeZone(plan_row["time_zone"])
         plan = TreatmentPlan(patient_id=patient_id, zone=zone)
-        for p in decoded.get("prescriptions", []):
+        grouped: dict[str, list[dict]] = {}
+        for row in rows:
+            grouped.setdefault(row["prescription_id"], []).append(row)
+
+        for prescription_id, prescription_rows in grouped.items():
+            row = prescription_rows[0]
             plan.prescriptions.append(
                 Prescription(
-                    id=PrescriptionId(p["id"]),
+                    id=PrescriptionId(prescription_id),
                     regimen=DoseRegimen(
-                        MedicationId(p["id"]),
-                        p["name"],
-                        p["ingredient"],
-                        Decimal(str(p["quantity"])),
-                        DoseUnit(p["unit"]),
+                        MedicationId(prescription_id),
+                        row["medication_name"],
+                        row["active_ingredient"],
+                        Decimal(str(row["quantity"])),
+                        DoseUnit(row["unit"]),
                     ),
                     schedule=Schedule(
-                        tuple(time.fromisoformat(t) for t in p["times"]),
+                        tuple(item["local_time"] for item in prescription_rows),
                         zone,
-                        date.fromisoformat(p["start"]),
-                        date.fromisoformat(p["end"]) if p.get("end") else None,
+                        row["start_date"],
+                        row["end_date"],
                     ),
-                    active=bool(p.get("active", True)),
+                    active=bool(row["active"]),
                 )
             )
         return plan
 
     def save(self, plan: TreatmentPlan) -> None:
-        payload = json.dumps({
-            "zone": plan.zone.name,
-            "prescriptions": [
-                {
-                    "id": p.id,
-                    "name": p.regimen.medication_name,
-                    "ingredient": p.regimen.active_ingredient,
-                    "quantity": str(p.regimen.quantity),
-                    "unit": p.regimen.unit.value,
-                    "times": [t.isoformat() for t in p.schedule.local_times],
-                    "start": p.schedule.start.isoformat(),
-                    "end": p.schedule.end.isoformat() if p.schedule.end else None,
-                    "active": p.active,
-                }
-                for p in plan.prescriptions
-            ],
-        })
         with self._db.lock:
-            with self._db.conn.cursor() as cur:
-                cur.execute(
-                    """
-                    INSERT INTO treatment_plan (patient_id, body)
-                    VALUES (%s, %s)
-                    ON CONFLICT (patient_id) DO UPDATE SET body = EXCLUDED.body
-                    """,
-                    (plan.patient_id, payload),
-                )
-            self._db.conn.commit()
+            try:
+                with self._db.cursor() as cur:
+                    cur.execute(
+                        """
+                        INSERT INTO treatment_plan (patient_id, time_zone)
+                        VALUES (%s, %s)
+                        ON CONFLICT (patient_id) DO UPDATE SET time_zone = EXCLUDED.time_zone
+                        """,
+                        (plan.patient_id, plan.zone.name),
+                    )
+                    cur.execute(
+                        "DELETE FROM prescription_schedule WHERE patient_id = %s",
+                        (plan.patient_id,),
+                    )
+                    rows = [
+                        (
+                            plan.patient_id,
+                            p.id,
+                            p.regimen.medication_name,
+                            p.regimen.active_ingredient,
+                            p.regimen.quantity,
+                            p.regimen.unit.value,
+                            p.schedule.start,
+                            p.schedule.end,
+                            local_time,
+                            p.active,
+                        )
+                        for p in plan.prescriptions
+                        for local_time in p.schedule.local_times
+                    ]
+                    if rows:
+                        cur.executemany(
+                            """
+                            INSERT INTO prescription_schedule
+                                (patient_id, prescription_id, medication_name, active_ingredient,
+                                 quantity, unit, start_date, end_date, local_time, active)
+                            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                            """,
+                            rows,
+                        )
+                self._db.commit()
+            except Exception:
+                self._db.rollback()
+                raise
 
     def list_patient_ids(self) -> list[str]:
         with self._db.lock:
-            with self._db.conn.cursor() as cur:
+            with self._db.cursor() as cur:
                 cur.execute("SELECT patient_id FROM treatment_plan")
                 rows = cur.fetchall()
+            self._db.commit()
         return [r["patient_id"] for r in rows]

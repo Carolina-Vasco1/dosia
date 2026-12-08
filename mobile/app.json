@@ -5,6 +5,9 @@
     "version": "0.1.0",
     "orientation": "portrait",
     "userInterfaceStyle": "light",
+    "android": {
+      "package": "com.dosia.mobile"
+    },
     "plugins": [
       "expo-sqlite",
       "expo-notifications",
@@ -16,7 +19,8 @@
         }
       ],
       "expo-asset",
-      "@react-native-community/datetimepicker"
+      "@react-native-community/datetimepicker",
+      "./withAndroidHttpTraffic"
     ]
   }
 }

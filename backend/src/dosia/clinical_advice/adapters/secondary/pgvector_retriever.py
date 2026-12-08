@@ -30,7 +30,7 @@ class PgVectorKnowledge:
         rows = self._conn.execute(
             """SELECT id, source, version, content, ingredients, severity, plain_text
                FROM knowledge_chunk
-               WHERE cardinality(ARRAY(SELECT unnest(ingredients) INTERSECT SELECT unnest(%s::text[]))) >= 2
+               WHERE cardinality(ARRAY(SELECT unnest(ingredients) INTERSECT SELECT unnest(%s::text[]))) >= 1
                ORDER BY embedding <=> %s::vector LIMIT %s""",
             ([normalize(i) for i in ingredients], vec, k)).fetchall()
         return [KnowledgeFragment(r[0], r[1], r[2], r[3], frozenset(r[4]), Severity[r[5]], r[6] or "")

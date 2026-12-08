@@ -14,14 +14,14 @@ dosia/
 ├── device_twin/        gemelo digital: RTC simulado + outbox offline + MQTT
 ├── mobile/             Expo/React Native offline-first (Hoy · Pastillero · Preguntar)
 ├── infra/ + docker-compose.yml   Mosquitto + backend
-└── backend/migrations/001_init.sql   esquema Postgres/Supabase + pgvector
+└── backend/migrations/               esquema Postgres/Supabase + pgvector
 ```
 
 ## Backend
 ```bash
 cd backend
 pip install -e ".[dev]"
-pytest                # 38 pruebas
+pytest                # 41 pruebas
 lint-imports          # verifica las reglas hexagonales (9 contratos)
 uvicorn dosia.bootstrap.main:app --reload
 python scripts/seed_demo.py http://localhost:8000
@@ -31,7 +31,10 @@ Docs interactivas: http://localhost:8000/docs
 El backend carga `backend/.env` al iniciar. Para usar Supabase y Gemini configura
 `DOSIA_DATABASE_URL`, `DOSIA_KNOWLEDGE_PROVIDER=pgvector`,
 `DOSIA_LLM_PROVIDER=gemini` y `GOOGLE_API_KEY` allí; las credenciales no deben
-ponerse en la app móvil. Ejecuta la migración antes de cargar el índice RAG.
+ponerse en la app móvil. Ejecuta las migraciones en orden antes de conectar:
+`001_init.sql` crea el esquema y `002_prescription_schedule_rows.sql` mueve los
+horarios del JSON antiguo a `prescription_schedule`, con una fila por horario.
+No se debe desplegar el backend nuevo hasta aplicar la segunda migración.
 Con `DOSIA_DATABASE_URL` se persisten planes y tomas en Postgres; pacientes,
 cuidadores y registro de dispensadores siguen en memoria y se pierden al reiniciar.
 El corpus incluido en `backend/data/knowledge_seed.jsonl` es de demostración y

@@ -1,5 +1,6 @@
 from dosia.clinical_advice.domain.model import (
     AdviceComposer, DraftAdvice, DraftWarning, KnowledgeFragment, NoPrescribingPolicy, Severity)
+from dosia.clinical_advice.adapters.secondary.in_memory_knowledge import InMemoryKnowledgeRetriever
 
 
 def ask(c, text):
@@ -40,6 +41,14 @@ def test_ungrounded_warning_is_dropped():
     frag = KnowledgeFragment("f1", "src", "1", "texto", frozenset({"a", "b"}))
     advice = AdviceComposer().compose(draft, [frag])
     assert advice.warnings == ()     # GroundingPolicy: citas solo de fragmentos recuperados
+
+
+def test_retriever_includes_single_medication_reference():
+    fragment = KnowledgeFragment("losartan-info", "source", "1", "Referencia de losartán",
+                                 frozenset({"losartan"}))
+    retriever = InMemoryKnowledgeRetriever([fragment], {})
+
+    assert retriever.retrieve("¿Para qué sirve el losartán?", ["losartan"]) == [fragment]
 
 
 def test_prescribing_text_is_replaced_by_safe_template():
